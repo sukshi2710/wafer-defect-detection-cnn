@@ -1,0 +1,377 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Wafer Defect Detection & Grad-CAM Studio</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Header -->
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-icon" aria-hidden="true">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="12" cy="12" r="9"></circle>
+            <path d="M12 3v18M3 12h18M6.5 6.5l11 11M17.5 6.5l-11 11" opacity="0.45"></path>
+            <circle cx="12" cy="12" r="3" fill="currentColor"></circle>
+          </svg>
+        </div>
+        <div>
+          <h1>Semiconductor Wafer Defect Detection</h1>
+          <p class="subtitle">CNN Automated Defect Classification (ADC) &amp; Grad-CAM Explainability Studio</p>
+        </div>
+      </div>
+
+      <nav class="nav-tabs" role="tablist">
+        <button class="nav-tab active" data-tab="studio" role="tab">Diagnostic Studio</button>
+        <button class="nav-tab" data-tab="performance" role="tab">Model Performance</button>
+        <button class="nav-tab" data-tab="taxonomy" role="tab">Defect Taxonomy</button>
+        <button class="nav-tab" data-tab="viva" role="tab">Architecture &amp; Viva</button>
+      </nav>
+
+      <div class="status-pill" id="modelStatusPill">
+        <span class="dot"></span>
+        <span id="modelStatusText">Connecting...</span>
+      </div>
+    </header>
+
+    <!-- TAB 1: DIAGNOSTIC STUDIO -->
+    <main id="tab-studio" class="tab-panel active">
+      <div class="studio-layout">
+        <!-- Sidebar Controls -->
+        <aside class="sidebar">
+          <section class="panel">
+            <h2 class="panel-title">Wafer Input Source</h2>
+            <div class="mode-switch" role="group" aria-label="Input mode">
+              <button class="mode-btn active" data-mode="synthetic">Synthesize</button>
+              <button class="mode-btn" data-mode="paint">Draw Live</button>
+              <button class="mode-btn" data-mode="upload">Upload</button>
+            </div>
+
+            <!-- Mode: Synthetic -->
+            <div id="controls-synthetic" class="mode-controls active">
+              <label class="field-label" for="defectSelect">Defect Class Pattern</label>
+              <select id="defectSelect" class="select-input">
+                <option value="Random Pattern">Random Pattern</option>
+              </select>
+
+              <div class="field-row">
+                <label class="field-label" for="seedRange">Variation Seed: <strong id="seedValue">42</strong></label>
+              </div>
+              <input type="range" id="seedRange" min="1" max="9999" value="42" class="slider" />
+
+              <div class="btn-group">
+                <button id="btnRandomize" class="btn btn-primary">Randomize &amp; Analyze</button>
+              </div>
+            </div>
+
+            <!-- Mode: Interactive Painter -->
+            <div id="controls-paint" class="mode-controls">
+              <p class="hint-text">Click and drag directly on the Wafer Map canvas to paint defects and watch the CNN classify in real time.</p>
+
+              <label class="field-label">Brush Tool</label>
+              <div class="brush-group">
+                <button class="brush-btn active" data-brush="2">
+                  <span class="swatch defect"></span> Defect (2)
+                </button>
+                <button class="brush-btn" data-brush="1">
+                  <span class="swatch normal"></span> Passing (1)
+                </button>
+              </div>
+
+              <label class="field-label" for="brushSize">Brush Radius: <strong id="brushSizeValue">2</strong> px</label>
+              <input type="range" id="brushSize" min="1" max="4" value="2" class="slider" />
+
+              <div class="btn-group">
+                <button id="btnClearWafer" class="btn btn-secondary">Reset Clean Wafer</button>
+                <button id="btnRunPainted" class="btn btn-primary">Classify Drawing</button>
+              </div>
+            </div>
+
+            <!-- Mode: Upload -->
+            <div id="controls-upload" class="mode-controls">
+              <label class="dropzone" id="uploadDropzone" for="fileInput">
+                <input type="file" id="fileInput" accept=".npy,.png,.jpg,.jpeg" hidden />
+                <span class="dropzone-title">Drop .npy or .png wafer map</span>
+                <span class="dropzone-sub">or click to browse local files</span>
+              </label>
+              <p id="uploadFileName" class="hint-text"></p>
+            </div>
+          </section>
+
+          <section class="panel">
+            <h2 class="panel-title">Grad-CAM Controls</h2>
+            <label class="field-label" for="alphaRange">Overlay Opacity: <strong id="alphaValue">55%</strong></label>
+            <input type="range" id="alphaRange" min="10" max="95" value="55" class="slider" />
+
+            <label class="field-label" for="colormapSelect">Heatmap Colormap</label>
+            <select id="colormapSelect" class="select-input">
+              <option value="JET">JET (Classic Thermal)</option>
+              <option value="INFERNO">INFERNO (Perceptual)</option>
+              <option value="PLASMA">PLASMA</option>
+              <option value="TURBO">TURBO</option>
+              <option value="HOT">HOT</option>
+            </select>
+          </section>
+
+          <section class="panel legend-panel">
+            <h2 class="panel-title">Die State Legend</h2>
+            <div class="legend-item"><span class="swatch blank"></span> 0 — Blank / Exclusion Zone</div>
+            <div class="legend-item"><span class="swatch normal"></span> 1 — Passing / Normal Die</div>
+            <div class="legend-item"><span class="swatch defect"></span> 2 — Defective Die</div>
+          </section>
+        </aside>
+
+        <!-- Main Workspace -->
+        <section class="workspace">
+          <!-- Top KPI Strip -->
+          <div class="kpi-grid">
+            <div class="kpi-card">
+              <span class="kpi-label">Active Dies</span>
+              <span class="kpi-value" id="kpiTotalDies">—</span>
+            </div>
+            <div class="kpi-card">
+              <span class="kpi-label">Passing Dies</span>
+              <span class="kpi-value text-green" id="kpiPassingDies">—</span>
+            </div>
+            <div class="kpi-card">
+              <span class="kpi-label">Defective Dies</span>
+              <span class="kpi-value text-red" id="kpiDefectiveDies">—</span>
+            </div>
+            <div class="kpi-card">
+              <span class="kpi-label">Yield Loss</span>
+              <span class="kpi-value text-amber" id="kpiDefectRate">—</span>
+            </div>
+            <div class="kpi-card">
+              <span class="kpi-label">Inference Latency</span>
+              <span class="kpi-value text-cyan" id="kpiLatency">—</span>
+            </div>
+          </div>
+
+          <!-- 3-Column Diagnostic Cards -->
+          <div class="diagnostic-grid">
+            <!-- Col 1: Interactive Wafer Map -->
+            <div class="card">
+              <div class="card-header">
+                <h3>1. Wafer Map Inspector</h3>
+                <span class="chip" id="groundTruthChip">Source: Synthetic</span>
+              </div>
+              <div class="canvas-wrapper">
+                <canvas id="waferCanvas" width="320" height="320"></canvas>
+                <div class="hover-readout" id="hoverReadout">Hover over wafer dies to inspect coordinates</div>
+              </div>
+            </div>
+
+            <!-- Col 2: Grad-CAM Overlay -->
+            <div class="card">
+              <div class="card-header">
+                <h3>2. Grad-CAM Explainability</h3>
+                <div class="mini-toggle">
+                  <button class="mini-btn active" data-camview="overlay">Overlay</button>
+                  <button class="mini-btn" data-camview="heatmap">Raw Map</button>
+                </div>
+              </div>
+              <div class="canvas-wrapper">
+                <img id="gradcamImage" class="wafer-img" alt="Grad-CAM Attention Heatmap" />
+                <div class="hover-readout">Target Layer: <code>conv2d_2</code> (16&times;16&times;128)</div>
+              </div>
+            </div>
+
+            <!-- Col 3: Classification & Root-Cause Insights -->
+            <div class="card card-results">
+              <div class="card-header">
+                <h3>3. CNN Prediction &amp; Fab Diagnosis</h3>
+                <span class="severity-badge" id="severityBadge">—</span>
+              </div>
+
+              <div class="prediction-banner">
+                <div>
+                  <span class="banner-sub">PREDICTED DEFECT PATTERN</span>
+                  <div class="predicted-name" id="predictedClass">—</div>
+                </div>
+                <div class="confidence-pill" id="confidenceBadge">0.0%</div>
+              </div>
+
+              <div class="prob-chart" id="probChart"></div>
+
+              <div class="insight-box">
+                <div class="insight-title">Root-Cause Manufacturing Diagnosis</div>
+                <p><strong>Suspect Tool:</strong> <span id="insightEquipment">—</span></p>
+                <p><strong>Physical Mechanism:</strong> <span id="insightMechanism">—</span></p>
+                <p class="action-line"><strong>Corrective Action:</strong> <span id="insightAction">—</span></p>
+                <p class="disposition-line"><strong>Next Fab Step:</strong> <span id="insightDisposition">—</span></p>
+              </div>
+            </div>
+          </div>
+        </section>
+      </div>
+    </main>
+
+    <!-- TAB 2: MODEL PERFORMANCE -->
+    <main id="tab-performance" class="tab-panel">
+      <div class="section-header">
+        <h2>Model Evaluation &amp; Validation Metrics</h2>
+        <p>Evaluated on held-out stratified test split (15% = 675 wafers across 9 classes).</p>
+      </div>
+
+      <div class="perf-plots-grid">
+        <div class="card">
+          <div class="card-header"><h3>Training &amp; Validation Curves</h3></div>
+          <img id="historyPlotImg" class="report-img" alt="Training History Plot" />
+        </div>
+        <div class="card">
+          <div class="card-header"><h3>Normalized Confusion Matrix</h3></div>
+          <img id="confusionMatrixImg" class="report-img" alt="Confusion Matrix Heatmap" />
+        </div>
+      </div>
+
+      <div class="card" style="margin-top: 20px;">
+        <div class="card-header"><h3>Classification Report</h3></div>
+        <pre id="classificationReportPre" class="code-report">Loading report...</pre>
+      </div>
+    </main>
+
+    <!-- TAB 3: DEFECT TAXONOMY -->
+    <main id="tab-taxonomy" class="tab-panel">
+      <div class="section-header">
+        <h2>Semiconductor Wafer Types, Processing &amp; Defect Taxonomy</h2>
+        <p>Reference guide to silicon wafer substrates, post-test back-end processing, and the 9 WM-811K defect signatures.</p>
+      </div>
+
+      <!-- Wafer Types Overview -->
+      <section class="taxonomy-section">
+        <h3 class="sub-heading">1. Silicon Wafer Types &amp; Engineering Specifications</h3>
+        <div class="wafer-types-grid">
+          <div class="card wafer-type-card">
+            <div class="type-badge">By Diameter &amp; Node</div>
+            <h4>150 mm / 200 mm / 300 mm Wafers</h4>
+            <ul>
+              <li><strong>150 mm (6&quot;):</strong> Legacy analog, RF, discrete power devices.</li>
+              <li><strong>200 mm (8&quot;):</strong> Automotive ICs, MEMS sensors, PMICs.</li>
+              <li><strong>300 mm (12&quot;):</strong> Modern logic &amp; memory (700–1,500+ dies/wafer).</li>
+            </ul>
+          </div>
+          <div class="card wafer-type-card">
+            <div class="type-badge">By Substrate &amp; Doping</div>
+            <h4>Polished, Epitaxial (Epi) &amp; SOI</h4>
+            <ul>
+              <li><strong>P-Type / N-Type (CZ):</strong> Boron or Phosphorus doped monocrystalline silicon.</li>
+              <li><strong>Epitaxial (Epi):</strong> Ultra-pure crystalline layer grown over substrate to suppress latch-up.</li>
+              <li><strong>SOI (Silicon-on-Insulator):</strong> Buried SiO<sub>2</sub> oxide layer minimizing parasitic capacitance.</li>
+            </ul>
+          </div>
+          <div class="card wafer-type-card">
+            <div class="type-badge">By Crystal Lattice</div>
+            <h4>&lt;100&gt; vs &lt;111&gt; Crystal Orientation</h4>
+            <ul>
+              <li><strong>&lt;100&gt; Orientation:</strong> Standard for CMOS/MOSFETs (lowest Si/SiO<sub>2</sub> interface trap density).</li>
+              <li><strong>&lt;111&gt; Orientation:</strong> Higher surface atomic density; used for bipolar transistors &amp; power devices.</li>
+              <li><strong>Notch / Flat:</strong> Laser-cut edge fiducial aligning wafer orientation in robotic tools.</li>
+            </ul>
+          </div>
+        </div>
+      </section>
+
+      <!-- Post-Inspection Processing Pipeline -->
+      <section class="taxonomy-section">
+        <h3 class="sub-heading">2. How Wafers Are Further Processed After Defect Testing (Post-Sort Flow)</h3>
+        <div class="process-flow card">
+          <div class="flow-step">
+            <span class="step-num">Step 1</span>
+            <strong>Wafer Sort (E-Test)</strong>
+            <p>Automated probe card tests every die electrically, producing the 2D bin map (<code>1</code> Pass, <code>2</code> Fail).</p>
+          </div>
+          <div class="flow-arrow">&rarr;</div>
+          <div class="flow-step highlight">
+            <span class="step-num">Step 2</span>
+            <strong>CNN ADC &amp; Disposition</strong>
+            <p>This CNN + Grad-CAM classifies spatial patterns to route lots: Release, Rework, Hold, or Scrap.</p>
+          </div>
+          <div class="flow-arrow">&rarr;</div>
+          <div class="flow-step">
+            <span class="step-num">Step 3</span>
+            <strong>Backgrinding &amp; Thinning</strong>
+            <p>Wafer backside is ground from ~775 &mu;m down to 50–150 &mu;m and stress-relieved for thermal/3D stacking.</p>
+          </div>
+          <div class="flow-arrow">&rarr;</div>
+          <div class="flow-step">
+            <span class="step-num">Step 4</span>
+            <strong>Tape Mount &amp; Dicing</strong>
+            <p>Mounted on UV dicing tape and sawn along scribe lines with diamond blades or stealth lasers into individual dies.</p>
+          </div>
+          <div class="flow-arrow">&rarr;</div>
+          <div class="flow-step">
+            <span class="step-num">Step 5</span>
+            <strong>Inkless Pick &amp; Place</strong>
+            <p>Digital map guides robotic collets to pick only passing dies (<code>1</code>) and discard defective dies (<code>2</code>).</p>
+          </div>
+          <div class="flow-arrow">&rarr;</div>
+          <div class="flow-step">
+            <span class="step-num">Step 6</span>
+            <strong>Packaging &amp; Burn-In</strong>
+            <p>Known Good Dies (KGD) are wire-bonded or flip-chip attached, encapsulated, and stress-tested before shipping.</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- 9 Defect Pattern Gallery -->
+      <section class="taxonomy-section">
+        <h3 class="sub-heading">3. All 9 WM-811K Defect Signatures &amp; Downstream Disposition</h3>
+        <p class="hint-text" style="margin-bottom: 14px;">Click <strong>Inspect in Studio</strong> on any defect card to load it live into the CNN &amp; Grad-CAM diagnostic view.</p>
+        <div id="galleryGrid" class="gallery-grid"></div>
+      </section>
+    </main>
+
+    <!-- TAB 4: ARCHITECTURE & VIVA -->
+    <main id="tab-viva" class="tab-panel">
+      <div class="section-header">
+        <h2>CNN Architecture &amp; Academic Viva Reference</h2>
+        <p>Technical walkthrough of preprocessing, lightweight CNN design, and Grad-CAM mathematics.</p>
+      </div>
+
+      <div class="arch-pipeline card">
+        <div class="arch-step"><span>Input Tensor</span><strong>(64, 64, 3)</strong><small>One-Hot [Blank, Pass, Defect]</small></div>
+        <div class="arch-arrow">&rarr;</div>
+        <div class="arch-step"><span>Conv Block 1</span><strong>32 &times; 3&times;3</strong><small>BatchNorm + MaxPool(2&times;2)</small></div>
+        <div class="arch-arrow">&rarr;</div>
+        <div class="arch-step"><span>Conv Block 2</span><strong>64 &times; 3&times;3</strong><small>BatchNorm + MaxPool(2&times;2)</small></div>
+        <div class="arch-arrow">&rarr;</div>
+        <div class="arch-step highlight"><span>Conv Block 3</span><strong>128 &times; 3&times;3</strong><small>Grad-CAM Target (conv2d_2)</small></div>
+        <div class="arch-arrow">&rarr;</div>
+        <div class="arch-step"><span>Head</span><strong>GAP &rarr; 128 &rarr; 9</strong><small>Dropout(0.4) + Softmax</small></div>
+      </div>
+
+      <div class="viva-grid">
+        <article class="card viva-card">
+          <h3>1. Why 3-Channel One-Hot Encoding instead of Grayscale?</h3>
+          <p>Wafer die values (<code>0</code>=Blank, <code>1</code>=Passing, <code>2</code>=Defective) are <strong>categorical labels</strong>, not continuous pixel intensities. Treating them as grayscale imposes a false mathematical ordering (e.g., implying 2 is "twice" 1). A <code>(64, 64, 3)</code> one-hot tensor lets convolutional filters learn spatial relationships cleanly without ordinal bias.</p>
+        </article>
+        <article class="card viva-card">
+          <h3>2. Why is <code>cv2.INTER_NEAREST</code> mandatory for resizing?</h3>
+          <p>Bilinear or bicubic interpolation averages neighboring pixels and invents fractional values like <code>1.4</code> or <code>0.7</code> along wafer edges and defect boundaries. Nearest-neighbor resizing strictly preserves discrete integer states <code>{0, 1, 2}</code>.</p>
+        </article>
+        <article class="card viva-card">
+          <h3>3. Why <code>GlobalAveragePooling2D</code> instead of <code>Flatten</code>?</h3>
+          <p>Flattening <code>(8, 8, 128) = 8,192</code> units into a Dense(128) layer creates over 1M parameters and high overfitting risk. Global Average Pooling collapses each feature map to its spatial mean (128 values), keeping total parameters at just <strong>111,817</strong> (~436 KB) for fast CPU inference.</p>
+        </article>
+        <article class="card viva-card">
+          <h3>4. How does Grad-CAM localize defective dies?</h3>
+          <p>Grad-CAM computes gradients of the predicted class score <code>y^c</code> with respect to feature maps <code>A^k</code> of <code>conv2d_2</code>. Global-average-pooled gradients act as channel importance weights <code>&alpha;_k^c</code>, and <code>ReLU(&sum; &alpha;_k^c A^k)</code> highlights the exact defect geometry driving the CNN prediction.</p>
+        </article>
+        <article class="card viva-card">
+          <h3>5. How is class imbalance handled on WM-811K?</h3>
+          <p>In real fabs, clean wafers (<code>none</code>) dominate (&gt;80%). Balanced class weights <code>w_c = N / (K &middot; N_c)</code> via <code>sklearn.utils.class_weight</code> penalize minority defect errors (like <code>Scratch</code> or <code>Donut</code>) proportionally during training.</p>
+        </article>
+        <article class="card viva-card">
+          <h3>6. Why does this run without external downloads?</h3>
+          <p><code>src/dataset.py</code> auto-detects <code>data/LSWMD.pkl</code>. When absent, it falls back to <code>generate_synthetic_wafer_dataset()</code>, physically simulating circular wafers and all 9 defect geometries (Gaussian center clusters, toroidal donuts, polynomial scratches, perimeter arcs).</p>
+        </article>
+      </div>
+    </main>
+  </div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
